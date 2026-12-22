@@ -20,9 +20,16 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
-
       - uses: levibostian/action-hide-sensitive-inputs@v1
+
+      - name: Download IPA
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          curl -fsSL "$IPA_URL" -o "$RUNNER_TEMP/spotify.ipa"
+          case "$(file --mime-type -b "$RUNNER_TEMP/spotify.ipa")" in application/zip|application/x-ios-app) ;; *) echo "::error::Not an IPA"; exit 1 ;; esac
+
+      - uses: actions/checkout@v5
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -39,13 +46,11 @@ jobs:
           brew install make dpkg ldid
           python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
 
-      - name: Download IPA
+      - name: Build IPA
         run: |
           mkdir -p ipa
-          curl -fsSL "${{ inputs.ipa_url }}" -o ipa/spotify.ipa
-          case "$(file --mime-type -b ipa/spotify.ipa)" in application/zip|application/x-ios-app) ;; *) echo "::error::Not an IPA"; exit 1 ;; esac
-
-      - run: make release
+          mv "$RUNNER_TEMP/spotify.ipa" ipa/spotify.ipa
+          make release
 
       - uses: actions/upload-artifact@v5
         if: inputs.upload_method != 'filebin'

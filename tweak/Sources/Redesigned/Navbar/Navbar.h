@@ -7,6 +7,10 @@
 #define SGRKeyNavbar @"spotifyglass.redesign.navbar"
 // Icons only on the glass bar. Off unless set; applies as soon as the bar lays out again.
 #define SGRKeyNavbarHideLabels @"spotifyglass.redesign.navbar.hideLabels"
+// 48 pt circles and scaled glyph proportions on the glass tab bar. Off unless set.
+#define SGRKeyNavbarCompact @"spotifyglass.redesign.navbar.compact"
+// Auto-split trailing tab (Search) on minimize to sandwich the mini player card. Off unless set.
+#define SGRKeyNavbarAutoSplit @"spotifyglass.redesign.navbar.autoSplit"
 // The pages fade to black under the glass bar (TabBar.x, SGRBarFade). On until switched off; applies as soon as the bar
 // lays out again. Off, Spotify's own fade stays hidden too: no fade at all.
 #define SGRKeyTabBarFade @"spotifyglass.redesign.tabbar.fade"
@@ -63,6 +67,8 @@ BOOL SGRLegacyTabBarOn(void);
 // On that bar the split tab joins the capsule while the bar is expanded when the bar has this many tabs or fewer
 // (the split one counted), and stands on its round button only while it is minimized.
 #define SGRLegacyFoldLimit 3
+#define SGRKeyBottomSearch @"spotifyglass.redesign.navbar.bottomSearch"
+#define SGRLegacySearchGap 8.0
 // TabBarLegacy.x's own minimized bar, the same three as below for the capsule bar: TabBar.x's functions hand over
 // to them where SGRLegacyTabBarOn() says that bar is the one in place. SGRLegacyApplyTabBarMinimized makes the change
 // at once; SGRSetTabBarMinimized decides when it is made, for both bars.
@@ -70,6 +76,43 @@ BOOL SGRLegacyTabBarMinimized(void);
 BOOL SGRLegacyNowPlayingHeld(void);
 void SGRLegacyApplyTabBarMinimized(BOOL minimized, BOOL animated);
 CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height);
+CGRect SGRLegacyTabBarGlassRow(UIView *host);
+CGRect SGRLegacyTabBarExpandedGlassRow(UIView *host);
+BOOL SGRTabBarSearchMode(void);
+BOOL SGRLegacyTabBarSearchMode(void);
+// SearchField.x owns the original Browse button. The navbar may present a
+// bottom proxy only while that exact button is live; taps still go to Spotify.
+UIView *SGRLegacyBrowseSearchField(void);
+void SGRLegacySetBrowseSearchHosted(UIView *field);
+BOOL SGRLegacyBrowseSearchIsHosted(UIView *field);
+// Browse visibility can change without changing its UIView or the selected tab.
+void SGRRefreshSearchPresentation(void);
+void SGRLegacyRefreshSearchPresentation(void);
+BOOL SGRIsSearchTab(UIView *source);
+@interface SGRBrowseSearchPill : UIControl
+@property (nonatomic, weak) UIView *source;
+- (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed;
+- (void)showPrompt:(BOOL)show;
+- (void)showGlyph:(BOOL)show;
+@end
+
+// Local search features register their dock when present.
+void SGRRegisterLocalSearchDock(BOOL (*active)(void), void (*layout)(void));
+BOOL SGRLocalSearchDockActive(void);
+void SGRLocalSearchDockDidLayout(void);
+
+BOOL SGRLegacySearchInputActive(void);
+// The real trailing search slot, in the requested view coordinate space.
+BOOL SGRSearchTabBarCanHost(UIView *view);
+BOOL SGRLegacySearchTabBarCanHost(UIView *view);
+CGRect SGRSearchTabBarSlot(UIView *view);
+CGRect SGRLegacySearchTabBarSlot(UIView *view);
+void SGRLegacyMainSearchTabBarDidLayout(BOOL selected);
+BOOL SGRLegacySearchTransitionBlocksMinimize(void);
+void SGRLegacyBeginSearchInputTransition(UIView *source);
+BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill);
+void SGRLegacySearchPillShowsPrompt(UIView *pill, BOOL show);
+void SGRLegacySearchPillShowsGlyph(UIView *pill, BOOL show);
 
 // TabBarRoom.m, the same for both bars. The hold on Spotify's Home that opens Mod Settings, added once.
 void SGRHoldHomeForModSettings(UIView *stockBar);
@@ -94,6 +137,12 @@ void SGRNavbarForgetTab(void);
 // comes back only at the top of the page or on a tap on its tab (TabBarMinimize.x). The glass bar always does.
 #define SGRKeyNavbarExpandOnScrollUp @"spotifyglass.redesign.navbar.minimize.expandOnScrollUp"
 BOOL SGRTabBarMinimized(void);
+// What the last SGRSetTabBarMinimized call asked for, updated immediately even when the animated layout is
+// deferred to the next run loop turn, so TabBarRoom.m treats a pending minimize as a minimized bar.
+BOOL SGRTabBarMinimizedTarget(void);
+// YES while TabBar.x is laying out the bars, so TabBarRoom.m leaves the room under Spotify's bar alone
+// and a change of room does not feed back into -[UIScrollView setContentOffset:].
+BOOL SGRTabBarIsTransitioning(void);
 // TabBar.x lays both bars out for it, the now playing bar in the same animation, at once; asked for inside an
 // animation, on the main queue's next turn (SGRTabBarMinimized changes then too). `animated` NO is a cut, made
 // at once.
@@ -115,6 +164,5 @@ UIImage *SGRNavbarSourceGlyph(UIView *source, BOOL active);
 void SGRShrinkTabTitles(UIView *bar);
 
 UIViewController *SGRNavbarSettingsPage(void);   // the tab editor, in Mod Settings
-UIViewController *SGRNavbarEditorPage(void);     // the tab editor alone, for the welcome tour
 
 NSArray<NSString *> *SGRNavbarSearchTerms(void);

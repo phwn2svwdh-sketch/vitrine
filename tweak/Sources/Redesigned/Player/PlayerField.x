@@ -8,9 +8,6 @@
 // The field goes on top of the plane's own subviews, so Spotify's gradients are covered rather than
 // fought over, and nothing depends on a repaint hook.
 //
-// With Moving background on (SGRKeyPlayerMotion, the default) the field is the Kit's moving field of the
-// artwork's colors (SGRFlow.h) rather than the still blurred artwork; a paused song holds it still.
-//
 // The picture comes from the Kit's now playing artwork, keyed on the picture the playing track names
 // (SGRBridges.h, issue #58): the Kit's own fetch of it, the now playing bar's 40pt cover, published by
 // the Kit, and the player's own 354pt cover, published here from the cell in the middle of the
@@ -94,10 +91,19 @@ static void showArtwork(SGRArtworkField *field, BOOL animated) {
 // Fluid, Animated and the Visualizer are all the Fluid field. Black is set last: leaving it reads the artwork again
 // for the flags set before it.
 void SGRPlayerFieldSetBackground(SGRArtworkField *field, SGRPlayerBackgroundKind background) {
-    field.flows = background == SGRPlayerBackgroundColours;
-    field.fluid = background >= SGRPlayerBackgroundFluid && background < SGRPlayerBackgroundBlack;
+    if (!field) return;
+    BOOL black = background >= SGRPlayerBackgroundBlack;
+    if (black) field.solidBlack = YES;
+    if (background == SGRPlayerBackgroundColours) {
+        field.flows = YES;
+    } else if (background >= SGRPlayerBackgroundFluid && background < SGRPlayerBackgroundBlack) {
+        field.fluid = YES;
+    } else {
+        field.flows = NO;
+        field.fluid = NO;
+    }
     field.photo = background == SGRPlayerBackgroundPhoto ? SGRPlayerPhoto() : nil;
-    field.solidBlack = background >= SGRPlayerBackgroundBlack;
+    if (!black) field.solidBlack = NO;
 }
 
 void SGRPlayerFieldApplyBackground(void) {

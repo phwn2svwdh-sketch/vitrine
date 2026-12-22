@@ -77,7 +77,6 @@ BOOL SGKaraokeReadsRightToLeft(NSString *text) {
     return first != NSNotFound && first < [text rangeOfCharacterFromSet:leftToRight].location;
 }
 
-// Laid against the right edge: a line written right to left, or a second voice's written left to right.
 BOOL SGKaraokeAlignsRight(SGKaraokeLine *line) {
     return (line.align == SGKaraokeAlignTrailing) != SGKaraokeReadsRightToLeft(SGKaraokeLineText(line));
 }
@@ -110,6 +109,7 @@ static UILabel *wordLabel(NSString *text, UIFont *font, UIColor *color, CGRect f
 @property (nonatomic) BOOL whole;
 @property (nonatomic) double riseStart, riseEnd;
 - (void)fillTo:(CGFloat)cursor;
+- (void)showPlain;
 - (void)floatAt:(double)ms;
 - (void)settle;   // land and unglow at once
 - (void)land;     // back down from its float
@@ -204,7 +204,22 @@ static UIView *lettersOf(NSArray<NSString *> *letters, NSArray<NSNumber *> *xs, 
 // same one turned around: white from the word's right edge, the feather `local` in from it. The white
 // runs kGlowReach past the word on each side, and the edge follows the cursor that far past it, so a
 // word's glow is cut only where the sweep has not reached yet.
+- (void)setWhole:(BOOL)whole {
+    _whole = whole;
+    if (whole && _fill) {
+        _lit.layer.mask = nil;
+        _fill = nil;
+    }
+}
+
+- (void)showPlain {
+    self.whole = YES;
+    _lit.hidden = NO;
+    _lit.alpha = 1;
+}
+
 - (void)fillTo:(CGFloat)cursor {
+    if (_whole || !_fill) return;
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
     CGFloat local = MAX(-kFillEdge / 2, MIN(width + kGlowReach + kFillEdge / 2, cursor - _offset));
     if (local == _filled) return;
@@ -221,7 +236,9 @@ static UIView *lettersOf(NSArray<NSString *> *letters, NSArray<NSNumber *> *xs, 
 // x = 5 at the end of the word is 96 % of the way up.
 - (void)floatAt:(double)ms {
     double x = MAX(0, ms - _riseStart + kFloatLeadMs) / MAX(_riseEnd - _riseStart, kFloatMinMs) * 5;
-    CGFloat lift = kLift * (1 - (1 + x) * exp(-x));
+    // In steps of 1/8 pt, under half a pixel: a rising word is moved every other frame or so, and one that has
+    // landed not at all (the curve itself only comes to rest seconds after the word).
+    CGFloat lift = round(kLift * (1 - (1 + x) * exp(-x)) * 8) / 8;
     [self glowAt:ms];
     [self waveAt:ms];
     if (lift == _lift) return;
@@ -632,7 +649,6 @@ static SGKaraokeLayout *layOut(SGKaraokeLine *line, CGFloat width, SGKaraokeStyl
 // Where each line starts in the stack, from the heights alone. Measuring text is safe off the main
 // thread, and a song's worth of it is kept off it: the first card of a track lays out while the
 // player is opening, and a frame that measured every line then was a frame the animation lost.
-// Where each line starts in the stack, and one more: where the stack ends, which the credit follows.
 NSArray<NSNumber *> *SGKaraokeLineTops(NSArray<SGKaraokeLine *> *lines, CGFloat width, SGKaraokeStyle *style, CGFloat gap,
                                        NSArray<NSNumber *> **rooms) {
     NSMutableArray<NSNumber *> *tops = [NSMutableArray arrayWithCapacity:lines.count + 1];
@@ -948,11 +964,7 @@ static double wholeFrom(SGKaraokeLine *run, BOOL sweepsEstimates) {
 
 - (void)showPlain {
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
-    for (SGKaraokeWordView *word in _words) {
-        word.lit.hidden = NO;
-        word.lit.alpha = 1;
-        [word fillTo:CGFLOAT_MAX];
-    }
+    for (SGKaraokeWordView *word in _words) [word showPlain];
     _translation.alpha = _romanised.alpha = kTranslationLit;
     [_backing showPlain];
 }

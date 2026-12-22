@@ -25,6 +25,9 @@ void SGRSuppress(UIView *view);
 // change current opacity, interaction, accessibility or direct layer animation.
 BOOL SGRSetTemporaryAlphaGuard(UIView *view, BOOL (^guard)(void));
 
+// Filter hits only on this view. Passing nil restores normal hit testing.
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit));
+
 // Digits of one width in the label, kept through Spotify's own setText:, setAttributedText: and
 // setFont: by a runtime subclass of the instance, like SGRSuppress. Idempotent.
 void SGRMonospacedDigits(UILabel *label);
@@ -80,7 +83,8 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
 // identifiers[i]'s view or nil. For lookups made back to back with nothing between them that changes the tree.
 void SGRFindByIdentifiers(UIView *root, NSArray<NSString *> *identifiers, const void *const cacheKeys[], UIView *__strong found[]);
 
-// The first subview of `host` (not deeper) whose class is named `name` exactly.
+// The first subview of `host` (not deeper) whose class is named `name` exactly. `name` must be a string literal
+// (SGClassIs keeps its answers by the address).
 UIView *SGRChildNamed(UIView *host, NSString *name);
 
 // The navigation controller `view` is shown in, by its responders; nil outside one.
@@ -141,3 +145,5 @@ BOOL SGRFire(UIControl *control);
 // other scroll view off it: for text that stays over a page scrolling under it (Home's kept title, HomeHeader.x).
 // iOS 26 on; nothing before.
 void SGRHardTopEdge(UIScrollView *scrollView);
+
+BOOL SGRSendSearchAction(UIControl *control);

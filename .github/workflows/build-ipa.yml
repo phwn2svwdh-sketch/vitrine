@@ -7,11 +7,18 @@ on:
         description: "Direct link to a decrypted Spotify IPA"
         required: true
         type: string
+      pixie:
+        description: "Build in Pixie, the download manager (see docs/pixie.md)"
+        default: false
+        type: boolean
       upload_method:
         description: "Where to put the result"
         default: artifacts
         type: choice
         options: [artifacts, filebin, both]
+
+permissions:
+  contents: read
 
 env:
   THEOS: ${{ github.workspace }}/theos
@@ -47,9 +54,11 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      # Pinned with release.yml's and checks.yml's, and bumped in all three on purpose.
       - uses: actions/checkout@v5
         with:
           repository: theos/theos
+          ref: cdc3404953920f96877a4701ed083f64616d7d4c
           path: theos
           submodules: recursive
 
@@ -63,7 +72,9 @@ jobs:
           name: source-spotify-ipa
           path: ipa
 
-      - run: make release
+      - env:
+          PIXIE: ${{ inputs.pixie && '1' || '0' }}
+        run: make release PIXIE="$PIXIE"
 
       - uses: actions/upload-artifact@v5
         if: inputs.upload_method != 'filebin'

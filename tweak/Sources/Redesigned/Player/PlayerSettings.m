@@ -44,7 +44,7 @@ static NSArray<NSString *> *backgroundNotes(void) {
         @"The cover, blurred and held still.",
         @"The cover's colors, drifting slowly.",
         @"The cover itself, blurred and slowly turning. It rests while a song is paused.",
-        @"The song's Canvas or the album's moving cover, else Fluid. The player's ⋯ menu switches between this, Fluid, Visualizer and Black.",
+        @"The song's Canvas or the album's moving cover, else Fluid. The player's ⋯ menu switches between backgrounds.",
         @"The song's sound as gentle hills in the cover's colors, over Fluid held still. They settle while a song is paused.",
         @"Plain black, with nothing moving.",
         @"A picture from your photos, held still under a dark veil. Without one, the player is black.",
@@ -134,7 +134,6 @@ static NSArray<NSString *> *backgroundNotes(void) {
     if (image) [self showArtwork:image identity:identity];
 }
 
-// The cover and the field from `image`, or from the placeholder for nil.
 - (void)showArtwork:(UIImage *)image identity:(NSString *)identity {
     static UIImage *placeholder;
     static UIColor *tint;
@@ -147,7 +146,6 @@ static NSArray<NSString *> *backgroundNotes(void) {
     [_field setArtwork:_cover.image identity:image ? identity : @"placeholder" animated:self.window != nil];
 }
 
-// The track, where it is and whether it plays, read again.
 - (void)reloadTrack {
     SPTPlayerState *state = SGPlayerState();
     SGShownTrack *shown = SGShownTrackNow();
@@ -319,7 +317,7 @@ static NSArray<NSString *> *backgroundNotes(void) {
 }
 
 - (void)backgroundPicked {
-    SGSetInt(SGRKeyPlayerBackground, self.backgrounds.selectedSegmentIndex);
+    SGRPlayerMenuSetBackground((SGRPlayerBackgroundKind)self.backgrounds.selectedSegmentIndex);
     [self.showcase reloadBackgroundAnimated:YES];
     [self showNote];
     [self refreshVisibility];
@@ -327,7 +325,6 @@ static NSArray<NSString *> *backgroundNotes(void) {
 
 @end
 
-// One of Fluid's settings on a slider, written out with `unit` after the number.
 static SGModRow *fluidSlider(NSString *title, SGRFluidSetting setting, NSString *unit) {
     SGRFluidLimits l = SGRFluidLimitsOf(setting);
     return SGSliderRow(title, nil, l.least, l.most, l.step, ^double { return SGRFluidValue(setting); },

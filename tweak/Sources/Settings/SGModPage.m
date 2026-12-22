@@ -33,18 +33,9 @@ SGModRow *SGShownRow(NSString *title, NSString *subtitle, NSString *hideKey) {
     return row;
 }
 
-// A switch for something the mod adds rather than takes away: off until it is asked for.
 SGModRow *SGOptionRow(NSString *title, NSString *subtitle, NSString *key) {
     SGModRow *row = SGSwitchRow(title, subtitle, key);
     row.defaultOn = NO;
-    return row;
-}
-
-// A switch whose work is not finished: turning it on says so first, and offers the repo to anyone
-// who would rather fix it than live with it.
-SGModRow *SGUnstableRow(NSString *title, NSString *subtitle, NSString *key, NSString *warning) {
-    SGModRow *row = SGSwitchRow(title, subtitle, key);
-    row.warning = warning;
     return row;
 }
 
@@ -54,7 +45,6 @@ SGModRow *SGFlagRow(NSString *title, NSString *key) {
     return row;
 }
 
-// A flag Spotify ships on: the switch forces it off.
 SGModRow *SGKillRow(NSString *title, NSString *key) {
     SGModRow *row = SGFlagRow(title, key);
     row.forceOff = YES;
@@ -161,11 +151,8 @@ SGModRow *SGIndexedPageRow(NSString *title, UIViewController *(^page)(void)) {
     NSUInteger index = (NSUInteger)path.row;
     SGFillCell(cell, SGL(_choices[index]), index < _notes.count ? SGL(_notes[index]) : nil, nil, nil);
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    if (path.row == SGInt(_key, _fallback)) {
-        UIImageView *tick = SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16);
-        tick.tintColor = SGGreen();
-        cell.accessoryView = tick;
-    }
+    // VoiceOver reads the checkmark as Selected; a reused cell is set on every row.
+    SGCheckCell(cell, path.row == SGInt(_key, _fallback), SGGreen());
     return cell;
 }
 
@@ -595,6 +582,7 @@ static const CGFloat kSliderTop = 12, kSliderGap = 6, kSliderHeight = 28, kSlide
     UILabel *_subtitle;
     UIButton *_colorButton;
     UISegmentedControl *_segmentedControl;
+    UIColor *_lastSwatchColor;
 }
 
 static const CGFloat kSegmentTop = 11, kSegmentSubGap = 3, kSegmentGap = 9, kSegmentHeight = 32, kSegmentBottom = 11;
@@ -683,10 +671,15 @@ static UIImage *colorDotImage(UIColor *fill, CGFloat side) {
 
     if (row.swatch) {
         _colorButton.hidden = NO;
-        [_colorButton setBackgroundImage:colorDotImage(row.swatch(), kColorDotSize) forState:UIControlStateNormal];
+        UIColor *swatch = row.swatch();
+        if (![_lastSwatchColor isEqual:swatch]) {
+            _lastSwatchColor = swatch;
+            [_colorButton setBackgroundImage:colorDotImage(swatch, kColorDotSize) forState:UIControlStateNormal];
+        }
         _colorButton.accessibilityLabel = [NSString stringWithFormat:SGL(@"%@ color"), SGL(row.title)];
     } else {
         _colorButton.hidden = YES;
+        _lastSwatchColor = nil;
     }
 
     [self setNeedsLayout];
@@ -746,7 +739,11 @@ static UIImage *colorDotImage(UIColor *fill, CGFloat side) {
     NSInteger sel = _row.segmentIndex();
     _segmentedControl.selectedSegmentIndex = (sel >= 0 && sel < (NSInteger)_row.segments.count) ? sel : UISegmentedControlNoSegment;
     if (_row.swatch) {
-        [_colorButton setBackgroundImage:colorDotImage(_row.swatch(), kColorDotSize) forState:UIControlStateNormal];
+        UIColor *swatch = _row.swatch();
+        if (![_lastSwatchColor isEqual:swatch]) {
+            _lastSwatchColor = swatch;
+            [_colorButton setBackgroundImage:colorDotImage(swatch, kColorDotSize) forState:UIControlStateNormal];
+        }
     }
 }
 @end
@@ -772,7 +769,7 @@ static NSArray<UIView *> *controlsIn(UITableViewCell *cell) {
 static void showWaiting(UITableViewCell *cell, BOOL waiting, NSString *switchTitle) {
     cell.contentView.alpha = waiting ? kWaitingAlpha : 1;
     cell.accessoryView.alpha = waiting ? kWaitingAlpha : 1;
-    cell.accessibilityHint = waiting ? [NSString stringWithFormat:@"Turn on %@ first.", switchTitle] : nil;
+    cell.accessibilityHint = waiting && switchTitle ? [NSString stringWithFormat:SGL(@"Turn on %@ first."), SGL(switchTitle)] : nil;
     if (!waiting) return;
     for (UIControl *control in controlsIn(cell)) {
         control.enabled = NO;
@@ -789,6 +786,7 @@ static void showWaiting(UITableViewCell *cell, BOOL waiting, NSString *switchTit
     UIView *_footer;
     NSTimer *_ticker;
     BOOL _live;
+    BOOL _hasVisiblePredicates;
     SGModRow *_searchFocus;
     NSIndexPath *_nudgeAfterScroll;   // the switch a waiting row's tap is scrolling to
 }
@@ -803,7 +801,10 @@ static void showWaiting(UITableViewCell *cell, BOOL waiting, NSString *switchTit
     // Any row with a value, a test of when it shows, a number or a menu keeps a ticker running: a page row's
     // value can move while the page shows (a download's percentage beside the chevron), a row can come or go
     // by itself (a download that finished brings its Remove row), and a Reset row can move a slider.
-    for (SGModSection *s in sections) for (SGModRow *row in s.rows) _live |= row.value || row.visible || row.number || row.segments.count > 0;
+    for (SGModSection *s in sections) for (SGModRow *row in s.rows) {
+        _live |= row.value || row.visible || row.number || row.segments.count > 0;
+        _hasVisiblePredicates |= (row.visible != nil);
+    }
     return self;
 }
 
@@ -813,6 +814,12 @@ static void showWaiting(UITableViewCell *cell, BOOL waiting, NSString *switchTit
     _sections = [sections copy];
     _shown = [self rowsToShow];
     _nudgeAfterScroll = nil;
+    _live = NO;
+    _hasVisiblePredicates = NO;
+    for (SGModSection *s in _sections) for (SGModRow *row in s.rows) {
+        _live |= row.value || row.visible || row.number || row.segments.count > 0;
+        _hasVisiblePredicates |= (row.visible != nil);
+    }
     [self.tableView reloadData];
 }
 
@@ -1059,11 +1066,13 @@ BOOL SGModRowIsWaiting(SGModRow *row, NSArray<SGModSection *> *sections) {
     // page again without it ever disappearing, so the old timer goes first.
     [_ticker invalidate];
     _ticker = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+    _ticker.tolerance = 0.1;
 }
 
 // Each second: the rows that come and go by themselves, then every value, slider and menu in view.
 - (void)tick {
-    [self showRows:NO then:nil];
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (_hasVisiblePredicates) [self showRows:NO then:nil];
     [self readValues];
     for (UITableViewCell *cell in self.tableView.visibleCells) {
         NSIndexPath *path = [self.tableView indexPathForCell:cell];
@@ -1118,7 +1127,9 @@ BOOL SGModRowIsWaiting(SGModRow *row, NSArray<SGModSection *> *sections) {
         }
         UILabel *label = (UILabel *)cell.accessoryView;
         if (!row.value || row.page || ![label isKindOfClass:UILabel.class]) continue;
-        label.text = shownValue(row);
+        NSString *next = shownValue(row);
+        if ([label.text isEqualToString:next]) continue;
+        label.text = next;
         [label sizeToFit];
         [cell setNeedsLayout];
     }
@@ -1217,6 +1228,7 @@ BOOL SGModRowIsWaiting(SGModRow *row, NSArray<SGModSection *> *sections) {
             UISwitch *plain = [UISwitch new];
             plain.onTintColor = SGGreen();
             plain.on = on;
+            plain.accessibilityLabel = SGL(row.title);
             toggle = plain;
         }
         toggle.enabled = !locked;
@@ -1239,14 +1251,8 @@ BOOL SGModRowIsWaiting(SGModRow *row, NSArray<SGModSection *> *sections) {
     } else if (row.action) {
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     }
-    if (row.checked) {
-        BOOL checked = row.checked();
-        // SGChoicePage's checkmark.
-        UIImageView *tick = checked ? SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16) : nil;
-        tick.tintColor = SGGreen();
-        cell.accessoryView = tick;
-        cell.accessibilityTraits = UIAccessibilityTraitButton | (checked ? UIAccessibilityTraitSelected : 0);
-    }
+    // SGChoicePage's checkmark.
+    if (row.checked) SGCheckCell(cell, row.checked(), SGGreen());
     BOOL waiting = [self isWaiting:row];
     showWaiting(cell, waiting, [self switchFor:row].title);
     if (waiting) cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -1333,7 +1339,6 @@ BOOL SGModRowIsWaiting(SGModRow *row, NSArray<SGModSection *> *sections) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-// A UISwitch or an SGGlowSwitch, both answering isOn.
 // Reloads the table once no slider on it is under a finger. A reload mid-drag gave the dragged slider's cell to another
 // row, so the finger went on moving that row's slider instead (a Strength slider dragged just after the switch over it
 // was turned on handed the drag to the Strength slider above it).
@@ -1386,8 +1391,8 @@ static const NSTimeInterval kGlassSwitchSettle = 0.95;
 // A locked row will not move, and nothing on it says why.
 - (void)explainLock {
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:@"Overridden by another setting"
-                         message:@"Another switch is forcing this flag, so the row shows what it forces instead of taking a value of its own."
+        alertControllerWithTitle:SGL(@"Overridden by another setting")
+                         message:SGL(@"Another switch is forcing this flag, so the row shows what it forces instead of taking a value of its own.")
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"OK") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];

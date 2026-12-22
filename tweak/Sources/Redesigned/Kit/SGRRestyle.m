@@ -5,7 +5,7 @@
 #import "SGRTokens.h"
 
 static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kSuppressedKey;
-static char kTemporaryAlphaGuardKey;
+static char kTemporaryAlphaGuardKey, kHitTestFilterKey;
 
 #pragma mark - instance subclasses
 
@@ -89,6 +89,7 @@ static BOOL overrideOnClass(Class cls, SEL selector, id (^make)(IMP replaced)) {
 
 // Said once per class: what could not be watched at all, and what had to be watched through its class.
 static void logWatch(UIView *view, SEL selector, BOOL kept, BOOL onClass) {
+    if (kept && !onClass) return;
     static NSMutableSet<NSString *> *logged;
     if (!logged) logged = [NSMutableSet set];
     NSString *name = NSStringFromClass(object_getClass(view));
@@ -96,10 +97,28 @@ static void logWatch(UIView *view, SEL selector, BOOL kept, BOOL onClass) {
     if ([logged containsObject:mark]) return;
     [logged addObject:mark];
     if (!kept) SGLog(@"redesign kit: %@ cannot be watched for %s", name, sel_getName(selector));
-    else if (onClass) SGLog(@"redesign kit: %@ watched for %s through its class", name, sel_getName(selector));
+    else SGLog(@"redesign kit: %@ watched for %s through its class", name, sel_getName(selector));
 }
 
 #pragma mark - views
+
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit)) {
+    if (!view) return NO;
+    if (filter && !objc_getAssociatedObject(view, &kHitTestFilterKey)) {
+        BOOL kept = adopt(view, "SGRHitTest_", ^(Class subclass, Class original) {
+            SEL selector = @selector(hitTest:withEvent:);
+            IMP replaced = class_getMethodImplementation(original, selector);
+            addOverride(subclass, original, selector, ^UIView *(UIView *self, CGPoint point, UIEvent *event) {
+                UIView *hit = ((UIView *(*)(id, SEL, CGPoint, UIEvent *))replaced)(self, selector, point, event);
+                UIView *(^apply)(UIView *) = objc_getAssociatedObject(self, &kHitTestFilterKey);
+                return apply ? apply(hit) : hit;
+            });
+        });
+        if (!kept) return NO;
+    }
+    objc_setAssociatedObject(view, &kHitTestFilterKey, filter, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    return YES;
+}
 
 // Share the class-level setter with permanent suppression, so the two features
 // cannot replace one another's hook on the same Encore class.
@@ -279,16 +298,19 @@ BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) {
 }
 
 // An identifier ending in * matches by prefix, for Spotify's ids that carry an entity after a dash.
-static BOOL identifierMatches(NSString *identifier, NSString *wanted) {
-    if (!identifier) return NO;
-    if ([wanted hasSuffix:@"*"]) return [identifier hasPrefix:[wanted substringToIndex:wanted.length - 1]];
-    return [identifier isEqualToString:wanted];
+// The prefix of a wanted id ending in *, nil for one matched whole: worked out once per lookup, not per view.
+static NSString *prefixOf(NSString *wanted) {
+    return [wanted hasSuffix:@"*"] ? [wanted substringToIndex:wanted.length - 1] : nil;
 }
 
-static UIView *findIdentifier(UIView *view, NSString *identifier) {
-    if (identifierMatches(view.accessibilityIdentifier, identifier)) return view;
+static BOOL identifierMatches(NSString *identifier, NSString *wanted, NSString *prefix) {
+    return prefix ? [identifier hasPrefix:prefix] : [identifier isEqualToString:wanted];
+}
+
+static UIView *findIdentifier(UIView *view, NSString *identifier, NSString *prefix) {
+    if (identifierMatches(view.accessibilityIdentifier, identifier, prefix)) return view;
     for (UIView *sub in view.subviews) {
-        UIView *found = findIdentifier(sub, identifier);
+        UIView *found = findIdentifier(sub, identifier, prefix);
         if (found) return found;
     }
     return nil;
@@ -303,13 +325,14 @@ BOOL SGRIsAvatar(UIView *view) {
 
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {
     if (!root || !identifier.length) return nil;
-    if (!cacheKey) return findIdentifier(root, identifier);
-    return SGFindRemembered(root, cacheKey, ^BOOL(UIView *v) { return identifierMatches(v.accessibilityIdentifier, identifier); });
+    NSString *prefix = prefixOf(identifier);
+    if (!cacheKey) return findIdentifier(root, identifier, prefix);
+    return SGFindRemembered(root, cacheKey, ^BOOL(UIView *v) { return identifierMatches(v.accessibilityIdentifier, identifier, prefix); });
 }
 
 UIView *SGRChildNamed(UIView *host, NSString *name) {
     for (UIView *sub in host.subviews) {
-        if ([NSStringFromClass(sub.class) isEqualToString:name]) return sub;
+        if (SGClassIs(sub.class, name)) return sub;
     }
     return nil;
 }
@@ -364,8 +387,11 @@ void SGRConceal(UIView *view) {
 }
 
 void SGRFindByIdentifiers(UIView *root, NSArray<NSString *> *identifiers, const void *const cacheKeys[], UIView *__strong found[]) {
+    NSMutableArray *prefixes = [NSMutableArray arrayWithCapacity:identifiers.count];
+    for (NSString *identifier in identifiers) [prefixes addObject:prefixOf(identifier) ?: NSNull.null];
     SGFindRememberedAll(root, identifiers.count, cacheKeys, ^BOOL(NSUInteger i, UIView *v) {
-        return identifierMatches(v.accessibilityIdentifier, identifiers[i]);
+        NSString *prefix = prefixes[i];
+        return identifierMatches(v.accessibilityIdentifier, identifiers[i], prefix == (id)NSNull.null ? nil : prefix);
     }, found);
 }
 
@@ -507,9 +533,8 @@ void SGRClearCellPaint(UIView *cell) {
 // recognizer instead -- which is every one of Spotify's own Swift controls.
 void SGRActivate(UIView *source) {
     if (!source) return;
-    __block UIControl *control = nil;
-    SGForEachView(source, ^(UIView *v) {
-        if (!control && [v isKindOfClass:UIControl.class]) control = (UIControl *)v;
+    UIControl *control = (UIControl *)SGFirstView(source, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIControl.class];
     });
     if (control && SGRFire(control)) return;
     id target = control ?: source;
@@ -601,4 +626,14 @@ UICollectionView *SGRPageListIn(UIView *view, const void *key) {
     return (UICollectionView *)SGFindRemembered(view, key, ^BOOL(UIView *v) {
         return [v isKindOfClass:UICollectionView.class] && v.bounds.size.width >= wide;
     });
+}
+
+BOOL SGRSendSearchAction(UIControl *control) {
+    for (NSNumber *event in @[@(UIControlEventTouchUpInside), @(UIControlEventPrimaryActionTriggered)]) {
+        if (control.allControlEvents & event.unsignedIntegerValue) {
+            [control sendActionsForControlEvents:event.unsignedIntegerValue];
+            return YES;
+        }
+    }
+    return NO;
 }
